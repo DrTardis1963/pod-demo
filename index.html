@@ -1,0 +1,478 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Provenance Auditor Demo</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a presenter's stage. Scene stepper on top; the app window on the left shows what pod sees,
+   the right column says what happened and pod's verdict. One deliberate dark look, matching the pitch deck. */
+:root {
+  --bg: #12161c; --panel: #1b2028; --panel-2: #232a35; --line: #2e3542;
+  --ink: #f3f1ec; --muted: #aab2bf; --faint: #737d8c;
+  --btc: #e8a33d;
+  --ok: #5cc28d; --ok-bg: #15301f; --bad: #f2786c; --bad-bg: #3a1b18;
+  --warn: #f2c14e; --warn-bg: #352c12; --wait: #8db8e0; --wait-bg: #182736;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", Consolas, "Courier New", monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { background: var(--bg); color: var(--ink); }
+body { font: 16px/1.5 var(--body); }
+.wrap { max-width: 1280px; margin: 0 auto; padding-block: 24px 40px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 20px; }
+header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 24px; }
+.eyebrow { font: 600 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--btc); }
+h1 { font: 700 30px/1.1 var(--display); margin: 8px 0 0; text-wrap: balance; }
+.hint { color: var(--faint); font-size: 13px; }
+.hint kbd { font: 12px var(--mono); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; color: var(--muted); }
+
+.steps { display: flex; gap: 8px; flex-wrap: wrap; }
+.step { display: flex; align-items: center; gap: 8px; padding: 8px 14px 8px 8px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--muted); font: 500 14px var(--body); cursor: pointer; }
+.step b { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--panel-2);
+  font: 600 12px var(--mono); color: var(--muted); }
+.step[aria-current="step"] { border-color: var(--btc); color: var(--ink); }
+.step[aria-current="step"] b { background: var(--btc); color: #1a1408; }
+.step:focus-visible, button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px solid var(--btc); outline-offset: 2px; }
+
+.stage { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 920px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+
+.app { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; min-width: 0; }
+.bar { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 18px;
+  border-bottom: 1px solid var(--line); background: var(--panel-2); font: 13px var(--mono); color: var(--muted); }
+.bar .cmd { color: var(--ink); }
+.bar .cmd::before { content: "$ "; color: var(--btc); }
+.tag { font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; }
+.tag.example { background: var(--panel); color: var(--faint); border: 1px solid var(--line); }
+.tag.real { background: var(--ok-bg); color: var(--ok); }
+.app-body { padding: 18px; display: flex; flex-direction: column; gap: 18px; }
+
+/* Timeline */
+.tl { display: grid; grid-template-columns: 112px minmax(0, 1fr); column-gap: 12px; }
+.tl-labels { display: flex; flex-direction: column; padding-top: 22px; }
+.tl-labels div { height: 52px; display: flex; align-items: center; font: 600 13px var(--mono); color: var(--muted); }
+.tl-plot { position: relative; padding-top: 22px; }
+.tick { position: absolute; top: 0; font: 11px var(--mono); color: var(--faint); transform: translateX(-50%); }
+.tick::after { content: ""; position: absolute; left: 50%; top: 18px; width: 1px; height: var(--h); background: var(--line); opacity: .6; }
+.lane { position: relative; height: 52px; }
+.lane::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 2px; background: var(--line); }
+.mk { position: absolute; top: 50%; width: 14px; height: 14px; border-radius: 50%; transform: translate(-50%, -50%); z-index: 2; }
+.mk.proven { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-bg); }
+.mk.idea { background: var(--btc); box-shadow: 0 0 0 4px #3a2a10; }
+.mk.pending { background: var(--wait); box-shadow: 0 0 0 4px var(--wait-bg); }
+.mk.claim { background: var(--bg); border: 2px dashed var(--warn); width: 16px; height: 16px; }
+.mk.ghost { background: var(--bg); border: 2px solid var(--faint); }
+.mk.ghost::after { content: ""; position: absolute; left: -4px; right: -4px; top: 50%; height: 2px; background: var(--bad); transform: rotate(-35deg); }
+.mk-lab { position: absolute; top: 2px; font: 11px/1 var(--mono); color: var(--muted); white-space: nowrap; transform: translateX(-50%); z-index: 3; }
+.mk-lab.l { transform: none; } .mk-lab.r { transform: translateX(-100%); }
+.mk-lab.b { top: auto; bottom: 2px; }
+.mk-lab.warn { color: var(--warn); } .mk-lab.wait { color: var(--wait); } .mk-lab.bad { color: var(--bad); } .mk-lab.ok { color: var(--ok); }
+.gap { position: absolute; top: calc(50% - 1px); height: 3px; background: repeating-linear-gradient(90deg, var(--warn) 0 6px, transparent 6px 11px); z-index: 1; }
+.vline { position: absolute; top: 14px; bottom: 0; width: 0; border-left: 2px dashed var(--bad); z-index: 1; }
+.vline span { position: absolute; top: -14px; left: 6px; font: 600 11px var(--mono); color: var(--bad); white-space: nowrap; }
+.vline.r span { left: auto; right: 6px; }
+
+/* Commit rows */
+.rows { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.row { display: grid; grid-template-columns: 82px minmax(0, 1fr) auto; gap: 4px 14px; padding: 11px 14px;
+  border-top: 1px solid var(--line); align-items: center; }
+.row:first-child { border-top: 0; }
+.row .sha { font: 600 13px var(--mono); color: var(--muted); }
+.row .msg { min-width: 0; }
+.row .msg b { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.row .msg small { color: var(--faint); font-size: 13px; }
+.row .st { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: 300px; }
+.row .st small { font: 12px/1.45 var(--mono); color: var(--faint); }
+.verdict a, .row .st small a { white-space: nowrap; }
+.verdict a { color: inherit; }
+.row .st small a { color: var(--btc); text-decoration: none; }
+.row .st small a:hover { text-decoration: underline; }
+.row.gone .sha, .row.gone .msg b { text-decoration: line-through; color: var(--faint); }
+.row.flag { background: linear-gradient(90deg, var(--warn-bg), transparent 70%); }
+.row.flag-bad { background: linear-gradient(90deg, var(--bad-bg), transparent 70%); }
+.pill { font: 600 12px var(--body); padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
+.pill.ok { background: var(--ok-bg); color: var(--ok); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.pill.bad { background: var(--bad-bg); color: var(--bad); }
+.pill.wait { background: var(--wait-bg); color: var(--wait); }
+.pill.idea { background: #3a2a10; color: var(--btc); }
+@media (max-width: 560px) {
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .row .st { align-items: flex-start; text-align: left; flex-direction: row; flex-wrap: wrap; gap: 4px 10px; max-width: none; }
+  .tl { grid-template-columns: 76px minmax(0, 1fr); }
+}
+
+/* Document editor (scene 4) */
+.doc label { display: block; font: 600 12px var(--mono); color: var(--muted); margin-bottom: 8px; }
+textarea { width: 100%; min-height: 150px; resize: vertical; padding: 14px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); font: 15px/1.55 var(--body); }
+.fp { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px 12px; align-items: baseline; }
+.fp span { font: 600 12px var(--mono); color: var(--muted); }
+.fp code { font: 13px/1.5 var(--mono); overflow-wrap: anywhere; color: var(--ink); }
+.fp code i { font-style: normal; color: var(--bad); background: var(--bad-bg); }
+.tools { display: flex; gap: 10px; flex-wrap: wrap; }
+
+/* Narration */
+.narr { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.narr .kicker { font: 600 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
+.narr h2 { font: 700 28px/1.15 var(--display); margin: 6px 0 0; text-wrap: balance; }
+.narr p { margin: 0; color: var(--muted); font-size: 17px; max-width: 60ch; }
+.verdict { border-radius: 12px; padding: 16px 18px; border: 1px solid transparent; display: flex; flex-direction: column; gap: 8px; }
+.verdict .vh { display: flex; align-items: center; gap: 10px; font: 700 18px/1.25 var(--display); }
+.verdict .vh svg { flex: none; }
+.verdict ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 15px; }
+.verdict li { display: grid; grid-template-columns: 18px 1fr; gap: 8px; }
+.verdict li::before { content: attr(data-m); font: 700 14px var(--mono); }
+.verdict.ok { background: var(--ok-bg); border-color: #24503a; } .verdict.ok .vh { color: var(--ok); }
+.verdict.warn { background: var(--warn-bg); border-color: #5a4a1c; } .verdict.warn .vh { color: var(--warn); }
+.verdict.bad { background: var(--bad-bg); border-color: #6a2c26; } .verdict.bad .vh { color: var(--bad); }
+.verdict.check { background: var(--panel); border-color: var(--line); } .verdict.check .vh { color: var(--muted); }
+.verdict li[data-m="+"]::before { color: var(--ok); } .verdict li[data-m="x"]::before { color: var(--bad); } .verdict li[data-m="!"]::before { color: var(--warn); }
+.why { border-left: 3px solid var(--btc); padding: 2px 0 2px 14px; color: var(--ink); font-size: 16px; max-width: 60ch; }
+
+.nav { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+button.btn { font: 600 15px var(--body); padding: 10px 18px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); cursor: pointer; }
+button.btn.primary { background: var(--btc); border-color: var(--btc); color: #1a1408; }
+button.btn:disabled { opacity: .35; cursor: default; }
+button.btn.small { font-size: 13px; padding: 7px 12px; }
+footer { color: var(--faint); font-size: 13px; max-width: 90ch; }
+footer a { color: var(--muted); }
+
+@keyframes rise { from { transform: translateY(8px); } }
+.anim > * { animation: rise .35s ease both; }
+.anim > *:nth-child(2) { animation-delay: .06s; } .anim > *:nth-child(3) { animation-delay: .12s; }
+.anim > *:nth-child(4) { animation-delay: .18s; } .anim > *:nth-child(5) { animation-delay: .24s; }
+.anim > *:nth-child(n+6) { animation-delay: .3s; }
+@keyframes pulse { 50% { opacity: .45; } }
+.verdict.check .vh { animation: pulse .9s ease infinite; }
+@media (prefers-reduced-motion: reduce) { .anim > *, .verdict.check .vh { animation: none; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">Provenance Auditor · Proof of Development</div>
+      <h1>Can a cheater fake who built it first?</h1>
+    </div>
+    <div class="hint">Use <kbd>←</kbd> <kbd>→</kbd> or the buttons to move between scenes</div>
+  </header>
+
+  <nav class="steps" id="steps" aria-label="Scenes"></nav>
+
+  <section class="stage">
+    <div class="app" id="app" aria-live="polite"></div>
+    <div class="narr" id="narr"></div>
+  </section>
+
+  <div class="nav">
+    <button class="btn" id="prev" type="button">← Back</button>
+    <button class="btn primary" id="next" type="button">Next scene →</button>
+  </div>
+
+  <footer><b>pod</b> is short for Proof of Development, the tool behind Provenance Auditor.
+    Scenes 1 to 4 use an example game, Wallbreaker, and replay the checks that pod runs on a real project.
+    The fingerprint in scene 4 is computed live in this page with SHA-256, the same function pod uses.
+    Scenes 5 and 6 use this project's real Bitcoin proofs: every block number there links to a public block explorer.</footer>
+</div>
+
+<script>
+/* ---------- SHA-256 (checked against Node's crypto on several inputs) ---------- */
+const K = [], H0 = []; { let n = 2, c = 0;
+  while (c < 64) { let p = true; for (let i = 2; i * i <= n; i++) if (n % i === 0) { p = false; break; }
+    if (p) { if (c < 8) H0[c] = (Math.pow(n, 1 / 2) * 4294967296) | 0; K[c] = (Math.pow(n, 1 / 3) * 4294967296) | 0; c++; } n++; } }
+function sha256(msg) {
+  const b = new TextEncoder().encode(msg), l = b.length, total = Math.ceil((l + 9) / 64) * 64;
+  const buf = new Uint8Array(total); buf.set(b); buf[l] = 0x80;
+  const dv = new DataView(buf.buffer); dv.setUint32(total - 4, (l * 8) >>> 0); dv.setUint32(total - 8, Math.floor(l * 8 / 4294967296));
+  let h = H0.slice(); const w = new Int32Array(64);
+  for (let off = 0; off < total; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getInt32(off + i * 4);
+    for (let i = 16; i < 64; i++) { const a = w[i - 15], d = w[i - 2];
+      const s0 = (a >>> 7 | a << 25) ^ (a >>> 18 | a << 14) ^ (a >>> 3), s1 = (d >>> 17 | d << 15) ^ (d >>> 19 | d << 13) ^ (d >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0; }
+    let [A, B, C, Dd, E, F, G, Hh] = h;
+    for (let i = 0; i < 64; i++) {
+      const S1 = (E >>> 6 | E << 26) ^ (E >>> 11 | E << 21) ^ (E >>> 25 | E << 7), ch = (E & F) ^ (~E & G), t1 = (Hh + S1 + ch + K[i] + w[i]) | 0;
+      const S0 = (A >>> 2 | A << 30) ^ (A >>> 13 | A << 19) ^ (A >>> 22 | A << 10), mj = (A & B) ^ (A & C) ^ (B & C), t2 = (S0 + mj) | 0;
+      Hh = G; G = F; F = E; E = (Dd + t1) | 0; Dd = C; C = B; B = A; A = (t1 + t2) | 0; }
+    h = [A, B, C, Dd, E, F, G, Hh].map((v, i) => (v + h[i]) | 0); }
+  return h.map(v => (v >>> 0).toString(16).padStart(8, "0")).join("");
+}
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const T = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const fmt = d => `${+d.slice(8, 10)} ${MON[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`;
+const block = n => `<a href="https://blockstream.info/block-height/${n}" target="_blank" rel="noopener">block ${n.toLocaleString("en-US")}</a>`;
+const exBlock = n => `block ${n.toLocaleString("en-US")}`;
+const ICON = {
+  ok: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor" opacity=".18"/><path d="M7 12.5l3.2 3.2L17 9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  warn: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l10 18H2z" fill="currentColor" opacity=".18"/><path d="M12 9v5M12 17.5v.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
+  bad: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor" opacity=".18"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
+  check: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg>'
+};
+
+function timeline({ from, to, lanes, vline }) {
+  const t0 = T(from), t1 = T(to), pos = d => (T(d) - t0) / (t1 - t0) * 100;
+  const ticks = [];
+  for (let y = +from.slice(0, 4), m = +from.slice(5, 7); ; m++) {
+    if (m > 12) { m = 1; y++; }
+    const d = `${y}-${String(m).padStart(2, "0")}-01`;
+    if (T(d) > t1) break;
+    if (T(d) >= t0 && !(vline && Math.abs(pos(d) - pos(vline.d)) < 6)) ticks.push(`<span class="tick" style="left:${pos(d)}%;--h:${lanes.length * 52 + 4}px">${MON[m - 1]}</span>`);
+  }
+  const lab = (p, text, cls) => `<span class="mk-lab ${cls || ""} ${p < 9 ? "l" : p > 91 ? "r" : ""}" style="left:${p}%">${text}</span>`;
+  const laneHtml = lanes.map(L => `<div class="lane">${(L.gaps || []).map(g =>
+      `<span class="gap" style="left:${pos(g[0])}%;width:${pos(g[1]) - pos(g[0])}%"></span>`).join("")}${L.marks.map(m => {
+      const p = pos(m.d);
+      return `<span class="mk ${m.k}" style="left:${p}%" title="${esc(m.title || "")}"></span>${m.lab ? lab(p, m.lab, m.labk) : ""}`;
+    }).join("")}</div>`).join("");
+  const v = vline ? `<div class="vline ${pos(vline.d) > 70 ? "r" : ""}" style="left:${pos(vline.d)}%"><span>${vline.lab}</span></div>` : "";
+  return `<div class="tl"><div class="tl-labels">${lanes.map(L => `<div>${L.name}</div>`).join("")}</div>
+    <div class="tl-plot">${ticks.join("")}${laneHtml}${v}</div></div>`;
+}
+
+function rows(list) {
+  return `<div class="rows">${list.map(r => `<div class="row ${r.cls || ""}">
+      <span class="sha">${r.sha}</span>
+      <span class="msg"><b>${esc(r.msg)}</b><small>${r.sub}</small></span>
+      <span class="st"><span class="pill ${r.pk}">${r.pill}</span><small>${r.by}</small></span>
+    </div>`).join("")}</div>`;
+}
+
+function verdictHtml(v) {
+  return `<div class="verdict ${v.k}"><div class="vh">${ICON[v.k]}<span>${v.title}</span></div>${v.items ? `<ul>${v.items.map(i =>
+    `<li data-m="${i[0]}"><span>${i[1]}</span></li>`).join("")}</ul>` : ""}</div>`;
+}
+
+/* ---------- the example project ---------- */
+const WB = {
+  idea:  { sha: "idea", msg: "pitch.txt: the Wallbreaker pitch", d: "2026-09-02", b: 965528 },
+  c: [
+    { sha: "3d6a7f0", msg: "Tower collapse timer", d: "2026-11-04", b: 974600 },
+    { sha: "e90b4d2", msg: "Upgrade shop and save system", d: "2026-10-14", b: 971576 },
+    { sha: "7c2e811", msg: "Punch physics and debris", d: "2026-09-23", b: 968552 },
+    { sha: "a1f3c09", msg: "Voxel wall prototype", d: "2026-09-09", b: 966536 }
+  ]
+};
+const TODAY = "2026-12-01";
+const ideaRow = () => ({ sha: "idea", msg: WB.idea.msg, sub: `Stamped before showing anyone · existed by ${fmt(WB.idea.d)}`,
+  pk: "idea", pill: "Idea proven", by: exBlock(WB.idea.b) });
+const provenRow = c => ({ sha: c.sha, msg: c.msg, sub: `Claims ${fmt(c.d)} · existed by ${fmt(c.d)}`, pk: "ok", pill: "Proven",
+  by: exBlock(c.b) });
+const baseMarks = (skip) => [{ d: WB.idea.d, k: "idea", title: "Idea stamp", lab: "idea stamped", labk: "" },
+  ...WB.c.filter(c => c.sha !== skip).map(c => ({ d: c.d, k: "proven", title: `${c.sha} ${c.msg}` }))];
+const RANGE = { from: "2026-06-01", to: "2026-12-12" };
+
+const PITCH = "Wallbreaker: a game where you punch through voxel walls to escape a tower that is collapsing around you. Every wall you break drops coins; spend them on gloves, drills and explosives between floors. Ten floors, one boss, about three hours to finish.";
+// What a cloner pastes in: someone else's pitch, hoping the old stamp will cover it.
+const CLONE_TARGET = "Needle Hunt: a game where you search a giant haystack for one needle. Every bale you clear earns straw money; spend it on machines and upgrades, from pitchforks to magnets to a combine harvester. Bigger stacks, rarer needles.";
+const stamp = { text: PITCH, hash: sha256(PITCH), when: "2 Sep 2026", block: WB.idea.b };
+const stampLabel = () => `pitch.txt · stamped ${stamp.when} · ${exBlock(stamp.block)}`;
+
+/* ---------- Project #00001 (real proofs, from pod verify on this repository) ---------- */
+const P1 = {
+  idea: { file: "The Death of the Latency Moat.pdf", at: "29 Oct 2026, 20:33 UTC", b: 973736 },
+  c: [
+    { sha: "06ccba1", msg: "Certificate reads in plain English for investors", d: "5 Nov 2026", at: "5 Nov 2026, 11:10 UTC", b: 974660 },
+    { sha: "082286f", msg: "Security review fixes: safe to audit hostile repos, honest verdicts", d: "5 Nov 2026", at: "5 Nov 2026, 09:18 UTC", b: 974651 },
+    { sha: "b342b24", msg: "Add pod compare: settle disputes, earliest proven work wins", d: "30 Oct 2026", at: "30 Oct 2026, 16:18 UTC", b: 973844 },
+    { sha: "ce68afc", msg: "Clearer notes for commits awaiting coverage; certificate polish", d: "30 Oct 2026", at: "30 Oct 2026, 16:18 UTC", b: 973844 },
+    { sha: "1d37bfa", msg: "README, certifi roots for calendars, first self-stamp", d: "30 Oct 2026", at: "30 Oct 2026, 16:18 UTC", b: 973844 },
+    { sha: "339998d", msg: "Add pod: stamp commits on Bitcoin, audit history, certificate, demo", d: "30 Oct 2026", at: "30 Oct 2026, 16:18 UTC", b: 973844 },
+    { sha: "c6d7563", msg: "Genesis: Project #00001 concept document and its Bitcoin proof", d: "30 Oct 2026", at: "30 Oct 2026, 16:18 UTC", b: 973844, covered: true }
+  ]
+};
+
+/* ---------- scenes ---------- */
+const SCENES = [
+  {
+    short: "Build in private",
+    bar: ["pod verify", "wallbreaker", "example"],
+    title: "A developer builds a game in private, stamping as they go",
+    what: "They stamp the pitch before showing it to anyone, then work normally. Every commit stamps itself on Bitcoin in the background. The code never leaves their machine.",
+    app: () => timeline({ ...RANGE, lanes: [{ name: "Wallbreaker", marks: baseMarks() }] }) +
+      rows([...WB.c.map(provenRow), ideaRow()]),
+    verdict: () => ({ k: "ok", title: "No tampering. All 5 stamps match and are confirmed on Bitcoin.",
+      items: [["+", "Idea proven to exist by 2 Sep 2026"], ["+", "4 commits, each proven on the date it claims"]] }),
+    why: "Only a 32-byte fingerprint of each step is published. Nobody can read the code or the idea from it."
+  },
+  {
+    short: "Edit a commit",
+    bar: ["pod verify", "wallbreaker", "example"],
+    title: "Cheat: quietly edit one line of a stamped commit",
+    what: "They change a single character in the latest commit, hoping nobody will notice.",
+    app: () => timeline({ ...RANGE, lanes: [{ name: "Wallbreaker", marks: [...baseMarks("3d6a7f0"),
+        { d: "2026-11-04", k: "ghost", title: "3d6a7f0: stamped, now gone from history", lab: "3d6a7f0 gone", labk: "bad b" },
+        { d: TODAY, k: "pending", title: "8b5e2a4: stamped today", lab: "8b5e2a4 today", labk: "wait" }] }] }) +
+      rows([
+        { sha: "8b5e2a4", msg: "Tower collapse timer", sub: "Claims 4 Nov 2026 · this is the edited version", pk: "warn", pill: "Counts from today", by: `first stamped ${fmt(TODAY)}`, cls: "flag" },
+        { sha: "3d6a7f0", msg: "Tower collapse timer", sub: "The stamped original", pk: "bad", pill: "Missing", by: "proof left behind as evidence", cls: "gone" },
+        ...WB.c.slice(1).map(provenRow), ideaRow()]),
+    verdict: () => ({ k: "warn", title: "1 warning: history rewritten",
+      items: [["!", "Stamped commit 3d6a7f0 is no longer in the history: it was edited, amended or rebased."],
+              ["!", "The edited version 8b5e2a4 counts only from its own stamp, made today."]] }),
+    why: "Change one character and the commit's fingerprint changes completely. The old proof stays behind as evidence."
+  },
+  {
+    short: "Backdate",
+    bar: ["pod verify", "wallbreaker", "example"],
+    title: "Cheat: fake a commit from six months ago",
+    what: "Git lets anyone type any date onto a commit. They make one that claims to be from 1 June 2026.",
+    app: () => timeline({ ...RANGE, lanes: [
+        { name: "Wallbreaker", marks: baseMarks() },
+        { name: "c41d9e7", gaps: [["2026-06-01", TODAY]], marks: [
+          { d: "2026-06-01", k: "claim", title: "What the commit claims", lab: "claims 1 Jun", labk: "warn" },
+          { d: TODAY, k: "pending", title: "Its first Bitcoin stamp", lab: "first stamped 1 Dec", labk: "wait b" }] }] }) +
+      rows([
+        { sha: "c41d9e7", msg: "Boss fight", sub: "Claims 1 Jun 2026", pk: "warn", pill: "Backdated", by: `first stamped ${fmt(TODAY)}`, cls: "flag" },
+        ...WB.c.map(provenRow), ideaRow()]),
+    verdict: () => ({ k: "warn", title: "1 warning: backdated commit",
+      items: [["!", "c41d9e7 claims 1 Jun 2026, but was first stamped 1 Dec 2026."],
+              ["!", "It counts from 1 Dec. The six months it claims are worth nothing."]] }),
+    why: "You can lie about a date in git. You can't put a fingerprint into a Bitcoin block that was mined before you made it."
+  },
+  {
+    short: "Change one letter",
+    bar: ["pod verify", "pitch.txt", "live"],
+    title: "Cheat: change one letter of the stamped pitch",
+    what: "Try it yourself. Edit the pitch below, even a single letter, or swap in someone else's pitch the way a cloner would to claim it was theirs all along. The fingerprint is recalculated live.",
+    app: () => `<div class="doc"><label for="pitch" id="pitch-label">${stampLabel()}</label>
+        <textarea id="pitch" spellcheck="false"></textarea></div>
+      <div class="fp"><span>Stamped</span><code id="fp-stamped"></code><span>Right now</span><code id="fp-now"></code></div>
+      <div class="tools"><button class="btn small" id="tamper" type="button">Change one letter for me</button>
+        <button class="btn small" id="restore" type="button">Put the original back</button>
+        <button class="btn small" id="swap" type="button">Swap in someone else's pitch</button></div>`,
+    verdict: () => pitchVerdict(),
+    why: "A fingerprint is a 64-character SHA-256 hash. Any change at all, however small, produces a completely different one.",
+    after: () => {
+      const ta = $("#pitch");
+      ta.value = pitchText;
+      ta.addEventListener("input", () => { pitchText = ta.value; updatePitch(); });
+      $("#tamper").addEventListener("click", () => {
+        const i = pitchText.search(/[a-z]{4,}/);   // swap one vowel in the first real word
+        if (i < 0) { pitchText += "."; } else {
+          const j = pitchText.slice(i).search(/[aeiou]/) + i, ch = pitchText[j];
+          pitchText = pitchText.slice(0, j) + (ch === "e" ? "a" : "e") + pitchText.slice(j + 1);
+        }
+        ta.value = pitchText; updatePitch();
+      });
+      $("#restore").addEventListener("click", () => { pitchText = stamp.text; ta.value = pitchText; updatePitch(); });
+      $("#swap").addEventListener("click", () => { pitchText = CLONE_TARGET; ta.value = pitchText; updatePitch(); });
+      updatePitch(false);
+    }
+  },
+  {
+    short: "The clone",
+    bar: ["pod compare", "Project #00001 vs the clone", "real"],
+    title: "A cloner copies this project the day it goes public",
+    what: "Project #00001 goes public on 1 Dec 2026. The same day, a cloner stamps the same idea and a first commit, and claims the game is theirs.",
+    app: () => timeline({ from: "2026-10-20", to: "2026-12-06", vline: { d: TODAY, lab: "goes public 1 Dec" }, lanes: [
+        { name: "Project #00001", marks: [
+          { d: "2026-10-29", k: "idea", title: "Idea, block 973,736", lab: "idea · block 973,736", labk: "b" },
+          { d: "2026-10-30", k: "proven", title: "4 commits, block 973,844" },
+          { d: "2026-11-05", k: "proven", title: "2 commits, blocks 974,651 and 974,660", lab: "commits", labk: "ok" }] },
+        { name: "The clone", marks: [
+          { d: TODAY, k: "pending", title: "Clone's idea and commit stamps", lab: "first stamps", labk: "wait" }] }] }) +
+      rows([
+        { sha: "#00001", msg: "Project #00001", sub: `Earliest proof: its idea, ${P1.idea.at}`, pk: "ok", pill: "Proven", by: block(P1.idea.b) },
+        { sha: "clone", msg: "The clone", sub: "Idea and 1 commit, stamped 1 Dec 2026", pk: "wait", pill: "Waiting for Bitcoin", by: "nothing before 1 Dec 2026", cls: "flag-bad" }]),
+    verdict: () => ({ k: "ok", title: "Project #00001 wins. The clone is excluded.",
+      items: [["+", `Project #00001 has Bitcoin-confirmed proof from 29 Oct 2026, in ${block(973736)}.`],
+              ["x", "The clone has no Bitcoin-confirmed stamps yet."],
+              ["x", "The clone can't prove any work from before Project #00001 went public on 1 Dec 2026."]] }),
+    why: "Earliest Bitcoin proof wins. A later project stands only if it can prove real work from before the original went public."
+  },
+  {
+    short: "It's real",
+    bar: ["pod verify", "ProvenanceAuditor", "real"],
+    title: "This isn't a mock-up. Project #00001 audits itself.",
+    what: "The idea document for this project was stamped on Bitcoin before any code existed. Every commit since was stamped by pod itself. Click any block to check it on a public block explorer.",
+    app: () => timeline({ from: "2026-10-25", to: "2026-11-08", lanes: [{ name: "Project #00001", marks: [
+          { d: "2026-10-29", k: "idea", title: "Idea, block 973,736", lab: "idea · block 973,736", labk: "b" },
+          { d: "2026-10-30", k: "proven", title: "5 commits, block 973,844", lab: "block 973,844", labk: "ok" },
+          { d: "2026-11-05", k: "proven", title: "2 commits, blocks 974,651 and 974,660", lab: "blocks 974,651 and 974,660", labk: "ok" }] }] }) +
+      rows([...P1.c.map(c => ({ sha: c.sha, msg: c.msg, sub: `Claims ${c.d} · existed by ${c.at}${c.covered ? " (via a later stamp)" : ""}`,
+          pk: "ok", pill: c.covered ? "Covered" : "Proven", by: block(c.b) })),
+        { sha: "idea", msg: P1.idea.file, sub: `The idea, written before any code · existed by ${P1.idea.at}`, pk: "idea", pill: "Idea proven", by: block(P1.idea.b) }]),
+    verdict: () => ({ k: "ok", title: "Clean. The idea and all 7 commits are proven on Bitcoin.",
+      items: [["+", "Provable history begins 29 Oct 2026."], ["+", "Nobody, including me, can change this record or move it earlier."]] }),
+    why: "Anyone with the repository can re-check every proof. Run pod verify, or drop a proof file onto opentimestamps.org."
+  }
+];
+
+/* ---------- scene 4 state ---------- */
+let pitchText = PITCH;
+function pitchVerdict() {
+  return sha256(pitchText) === stamp.hash
+    ? { k: "ok", title: `Matches the proof. pitch.txt is exactly what was stamped on ${stamp.when}.` }
+    : pitchText === CLONE_TARGET
+    ? { k: "bad", title: "Tampering detected: this isn't the pitch that was stamped",
+        items: [["x", `The stamp from ${stamp.when} fits only the original pitch. A swapped-in pitch has a completely different fingerprint.`],
+                ["x", "To claim Needle Hunt, the cloner would need a stamp of it from before its real creator's. Nobody can make an old stamp today."]] }
+    : { k: "bad", title: "Tampering detected: hash mismatch",
+        items: [["x", "pitch.txt has changed since it was stamped."], ["x", "This is a red flag: a broken proof only happens when something was faked."]] };
+}
+function updatePitch(animate = true) {
+  const now = sha256(pitchText);
+  $("#fp-stamped").textContent = stamp.hash;
+  $("#fp-now").innerHTML = [...now].map((ch, i) => ch === stamp.hash[i] ? ch : `<i>${ch}</i>`).join("");
+  $("#verdict-slot").innerHTML = verdictHtml(pitchVerdict());
+}
+
+/* ---------- rendering ---------- */
+let cur = 0, timer = null;
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function renderSteps() {
+  $("#steps").innerHTML = SCENES.map((s, i) =>
+    `<button class="step" type="button" data-i="${i}" ${i === cur ? 'aria-current="step"' : ""}><b>${i + 1}</b>${s.short}</button>`).join("");
+}
+
+function show(i, fromHash) {
+  cur = Math.max(0, Math.min(SCENES.length - 1, i));
+  const s = SCENES[cur];
+  renderSteps();
+  const [cmd, proj, kind] = s.bar;
+  const tag = kind === "example" ? '<span class="tag example">example project</span>'
+            : kind === "live" ? '<span class="tag real">live SHA-256</span>' : '<span class="tag real">real Bitcoin proofs</span>';
+  $("#app").innerHTML = `<div class="bar"><span class="cmd">${cmd}</span><span>${esc(proj)} &nbsp;${tag}</span></div>
+    <div class="app-body anim">${s.app()}</div>`;
+  $("#narr").innerHTML = `<div class="anim" style="display:flex;flex-direction:column;gap:16px">
+      <div><div class="kicker">Scene ${cur + 1} of ${SCENES.length}</div><h2>${s.title}</h2></div>
+      <p>${s.what}</p>
+      <div id="verdict-slot"></div>
+      <div class="why">${s.why}</div></div>`;
+  clearTimeout(timer);
+  const v = s.verdict();
+  if (reduce || cur === 3) $("#verdict-slot").innerHTML = verdictHtml(v);
+  else {
+    $("#verdict-slot").innerHTML = verdictHtml({ k: "check", title: "Checking every stamp against Bitcoin…" });
+    timer = setTimeout(() => { $("#verdict-slot").innerHTML = verdictHtml(v); }, 900);
+  }
+  if (s.after) s.after();
+  $("#prev").disabled = cur === 0;
+  $("#next").textContent = cur === SCENES.length - 1 ? "Start again ↺" : "Next scene →";
+  if (!fromHash && location.hash !== `#scene-${cur + 1}`) location.hash = `scene-${cur + 1}`;
+}
+
+$("#steps").addEventListener("click", e => { const b = e.target.closest(".step"); if (b) show(+b.dataset.i); });
+$("#prev").addEventListener("click", () => show(cur - 1));
+$("#next").addEventListener("click", () => show(cur === SCENES.length - 1 ? 0 : cur + 1));
+document.addEventListener("keydown", e => {
+  if (e.target.closest("textarea, input")) return;
+  if (e.key === "ArrowRight") { e.preventDefault(); show(cur + 1); }
+  if (e.key === "ArrowLeft") { e.preventDefault(); show(cur - 1); }
+});
+const fromHash = () => { const m = /^#scene-(\d)$/.exec(location.hash); return m ? +m[1] - 1 : 0; };
+addEventListener("hashchange", () => { const i = fromHash(); if (i !== cur) show(i, true); });
+show(fromHash(), true);
+</script>
